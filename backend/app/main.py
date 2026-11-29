@@ -9,6 +9,7 @@ from aiohttp import web
 
 from app.seed import 确保种子
 from app.services import 回退 as 回退服
+from app.services import 归档 as 归档服
 from app.services import 夹具 as 夹具服
 from app.services import 会话 as 会话服
 from app.services import 走廊 as 走廊服
@@ -200,7 +201,14 @@ def api_proof_verify(request: web.Request, body: dict):
 
 @_safe
 def api_mints(request: web.Request):
-    return {"列表": 铸入服.列表(request.rel_url.query.get("锁定编号"))}
+    q = request.rel_url.query
+    return {"列表": 铸入服.列表(q.get("锁定编号"), q.get("走廊编号"))}
+
+
+@_safe
+def api_mint_archive(request: web.Request):
+    # 脏走廊影只在此轨联查，正式账不并查混线影
+    return {"列表": 归档服.列表()}
 
 
 @_safe
@@ -211,6 +219,11 @@ def api_mint_add(request: web.Request, body: dict):
 @_safe
 def api_mint_void(request: web.Request, body: dict):
     return 铸入服.作废(str(body.get("编号", "")), str(body.get("原因", "")))
+
+
+@_safe
+def api_corridor_verify(request: web.Request, body: dict):
+    return 走廊服.本线校验(str(body.get("走廊编号", "")), str(body.get("资产符号", "")))
 
 
 @_safe
@@ -292,8 +305,10 @@ def 创建应用() -> web.Application:
     app.router.add_get("/api/proofs", api_proofs)
     app.router.add_post("/api/proofs/verify", api_proof_verify)
     app.router.add_get("/api/mints", api_mints)
+    app.router.add_get("/api/mints/archive", api_mint_archive)
     app.router.add_post("/api/mints", api_mint_add)
     app.router.add_post("/api/mints/void", api_mint_void)
+    app.router.add_post("/api/corridors/verify", api_corridor_verify)
     app.router.add_get("/api/refunds", api_refunds)
     app.router.add_post("/api/refunds/manual", api_refund_manual)
     app.router.add_post("/api/refunds/scan", api_refund_scan)

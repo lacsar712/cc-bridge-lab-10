@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS 证明单 (
 CREATE TABLE IF NOT EXISTS 铸入账 (
   编号 TEXT PRIMARY KEY,
   锁定编号 TEXT NOT NULL,
+  走廊编号 TEXT NOT NULL DEFAULT '',
   目标交易哈希 TEXT NOT NULL,
   金额 REAL NOT NULL,
   资产符号 TEXT NOT NULL,
@@ -78,6 +79,26 @@ CREATE TABLE IF NOT EXISTS 铸入账 (
   铸入于 TEXT NOT NULL,
   备注 TEXT NOT NULL DEFAULT '',
   FOREIGN KEY (锁定编号) REFERENCES 锁定收据(编号)
+);
+
+-- 同一锁定只允许一条活跃铸入，并发下由库约束兜底，禁双已铸入
+CREATE UNIQUE INDEX IF NOT EXISTS idx_铸入账_单活跃
+  ON 铸入账(锁定编号) WHERE 状态='已铸入';
+
+-- 混走廊铸入的脏走廊影只进归档，不进正式账，不参与本线贯验
+CREATE TABLE IF NOT EXISTS 混线归档 (
+  编号 TEXT PRIMARY KEY,
+  锁定编号 TEXT NOT NULL,
+  走廊编号 TEXT NOT NULL,
+  影子走廊编号 TEXT NOT NULL,
+  目标交易哈希 TEXT NOT NULL,
+  金额 REAL NOT NULL,
+  资产符号 TEXT NOT NULL,
+  影子资产符号 TEXT NOT NULL,
+  拒因 TEXT NOT NULL,
+  状态 TEXT NOT NULL,
+  入档于 TEXT NOT NULL,
+  备注 TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS 回退匣 (
@@ -127,6 +148,21 @@ def 建表(conn: sqlite3.Connection | None = None) -> None:
         conn = 连接()
     assert conn is not None
     conn.executescript(SCHEMA)
+    # 旧库迁移：正式账补齐走廊指纹，来源与锁定所属走廊同源
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(铸入账)").fetchall()}
+    if "走廊编号" not in cols:
+        conn.execute("ALTER TABLE 铸入账 ADD COLUMN 走廊编号 TEXT NOT NULL DEFAULT ''")
+    conn.execute(
+        """
+        UPDATE 铸入账 SET 走廊编号 = (
+          SELECT l.走廊编号 FROM 锁定收据 l WHERE l.编号 = 铸入账.锁定编号
+        ) WHERE 走廊编号='' OR 走廊编号 IS NULL
+        """
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_铸入账_单活跃 "
+        "ON 铸入账(锁定编号) WHERE 状态='已铸入'"
+    )
     conn.commit()
     if own:
         conn.close()

@@ -66,10 +66,10 @@ def 确保种子() -> None:
             proofs,
         )
         mints = [
-            ("MN-3003", "LK-1003", "0xarbmint1003aaaaaaaaaaaaaaaaaaaaaaaa", 80.0, "USDT", "已铸入", (base + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S"), ""),
+            ("MN-3003", "LK-1003", "CR-BSC-ARB", "0xarbmint1003aaaaaaaaaaaaaaaaaaaaaaaa", 80.0, "USDT", "已铸入", (base + timedelta(minutes=30)).strftime("%Y-%m-%d %H:%M:%S"), ""),
         ]
         conn.executemany(
-            "INSERT INTO 铸入账(编号, 锁定编号, 目标交易哈希, 金额, 资产符号, 状态, 铸入于, 备注) VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO 铸入账(编号, 锁定编号, 走廊编号, 目标交易哈希, 金额, 资产符号, 状态, 铸入于, 备注) VALUES (?,?,?,?,?,?,?,?,?)",
             mints,
         )
         refunds = [

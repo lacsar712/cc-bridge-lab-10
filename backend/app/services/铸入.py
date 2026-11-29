@@ -1,9 +1,15 @@
-"""目标链铸入记账。"""
+"""目标链铸入记账。
+
+混走廊铸入禁：铸入请求的走廊暗示与资产必须与锁定所属走廊同源。
+混线当场拒回刷，脏走廊影只进混线归档，本线正式账单独联查。
+"""
 from __future__ import annotations
 
+import sqlite3
 import uuid
 
 from app.db import 连接
+from app.services import 归档 as 归档服
 from app.services import 走廊 as 走廊服
 from app.services import 桥规 as 规
 from app.services import 锁定 as 锁定服
@@ -11,15 +17,20 @@ from app.services import 校验 as 校
 from app.services.时间 import 此刻
 
 
-def 列表(锁定编号: str | None = None) -> list[dict]:
+def 列表(锁定编号: str | None = None, 走廊编号: str | None = None) -> list[dict]:
     conn = 连接()
     try:
+        sql = "SELECT * FROM 铸入账 WHERE 1=1"
+        args: list = []
         if 锁定编号:
-            rows = conn.execute(
-                "SELECT * FROM 铸入账 WHERE 锁定编号=? ORDER BY 铸入于 DESC", (锁定编号,)
-            ).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM 铸入账 ORDER BY 铸入于 DESC").fetchall()
+            sql += " AND 锁定编号=?"
+            args.append(锁定编号)
+        if 走廊编号:
+            # 页面绑定本走廊铸入集合：只认正式账自带的走廊指纹，不并查混线影
+            sql += " AND 走廊编号=?"
+            args.append(走廊编号)
+        sql += " ORDER BY 铸入于 DESC"
+        rows = conn.execute(sql, args).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -36,6 +47,11 @@ def 取(编号: str) -> dict:
         conn.close()
 
 
+def _拒混线(影子: dict, 拒因: str) -> None:
+    归档服.记影(影子 | {"拒因": 拒因})
+    raise ValueError(拒因)
+
+
 def 记账(payload: dict) -> dict:
     锁定编号 = str(payload.get("锁定编号", "")).strip()
     lock = 锁定服.取(锁定编号)
@@ -48,10 +64,35 @@ def 记账(payload: dict) -> dict:
     if abs(金额 - float(lock["金额"])) > 1e-9:
         raise ValueError("铸入金额必须与锁定金额一致")
     资产 = str(payload.get("资产符号") or lock["资产符号"]).strip()
+    本走廊 = lock["走廊编号"]
+    影子走廊 = str(payload.get("走廊编号") or 本走廊).strip()
+
+    影子 = {
+        "锁定编号": 锁定编号,
+        "走廊编号": 本走廊,
+        "影子走廊编号": 影子走廊,
+        "目标交易哈希": 目标哈希,
+        "金额": 金额,
+        "资产符号": lock["资产符号"],
+        "影子资产符号": 资产,
+    }
+
+    if 规.是否开启("禁止混走廊铸入", True):
+        # 闸一：走廊暗示必须落在锁定所属走廊，混线当场拒
+        if 影子走廊 != 本走廊:
+            _拒混线(
+                影子,
+                f"混走廊铸入拒：锁定 {锁定编号} 属走廊 {本走廊}，请求暗示 {影子走廊}，走廊不符",
+            )
+        # 闸二：走廊编号与铸入资产同源，锁行被污染也不放行
+        if not 走廊服.同源(本走廊, 资产):
+            _拒混线(
+                影子,
+                f"混走廊铸入拒：走廊 {本走廊} 与资产 {资产} 不同源，走廊不符",
+            )
     if 资产 != lock["资产符号"]:
         raise ValueError("铸入资产必须与锁定一致")
-    if 规.是否开启("禁止混走廊铸入", True):
-        走廊服.取(lock["走廊编号"])
+
     备注 = str(payload.get("备注", "")).strip()
     编号 = "MN-" + uuid.uuid4().hex[:8].upper()
     conn = 连接()
@@ -62,10 +103,15 @@ def 记账(payload: dict) -> dict:
             raise ValueError("目标交易哈希已存在")
         if conn.execute("SELECT 1 FROM 回退匣 WHERE 锁定编号=?", (锁定编号,)).fetchone():
             raise ValueError("已入回退匣的锁定不可铸入")
-        conn.execute(
-            "INSERT INTO 铸入账(编号, 锁定编号, 目标交易哈希, 金额, 资产符号, 状态, 铸入于, 备注) VALUES (?,?,?,?,?,?,?,?)",
-            (编号, 锁定编号, 目标哈希, 金额, 资产, "已铸入", 此刻(), 备注),
-        )
+        try:
+            conn.execute(
+                "INSERT INTO 铸入账(编号, 锁定编号, 走廊编号, 目标交易哈希, 金额, 资产符号, 状态, 铸入于, 备注) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                (编号, 锁定编号, 本走廊, 目标哈希, 金额, 资产, "已铸入", 此刻(), 备注),
+            )
+        except sqlite3.IntegrityError as exc:
+            # 并发争用：单活跃唯一索引兜底，禁双已铸入
+            raise ValueError("该锁定已铸入，勿重复记账") from exc
         conn.execute("UPDATE 锁定收据 SET 状态='已铸' WHERE 编号=?", (锁定编号,))
         conn.commit()
     finally:

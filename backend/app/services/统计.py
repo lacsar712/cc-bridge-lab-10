@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from app.db import 连接
+from app.services import 归档 as 归档服
 
 
 def 概览() -> dict:
@@ -19,6 +20,7 @@ def 概览() -> dict:
             "锁定回退": c("SELECT COUNT(*) FROM 锁定收据 WHERE 状态='超时回退'"),
             "证明通过": c("SELECT COUNT(*) FROM 证明单 WHERE 状态='通过'"),
             "铸入条数": c("SELECT COUNT(*) FROM 铸入账 WHERE 状态='已铸入'"),
+            "混线拦截": 归档服.拦截数(),
             "回退待办": c("SELECT COUNT(*) FROM 回退匣 WHERE 状态='待回退'"),
             "贯验落差": c("SELECT COUNT(*) FROM 贯验报告 WHERE 结论='落差'"),
         }

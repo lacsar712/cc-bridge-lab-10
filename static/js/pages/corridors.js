@@ -22,6 +22,15 @@ async function main() {
   await mountShell("走廊");
   document.getElementById("main").innerHTML = `
     <div class="panel">
+      <h2>本线同源校验（走廊编号 ⇄ 资产符号）</h2>
+      <div class="row">
+        <label>走廊编号<input id="验走廊" placeholder="CR-ETH-BSC" /></label>
+        <label>资产符号<input id="验资产" placeholder="USDC" /></label>
+        <button class="次" id="verify">校验</button>
+      </div>
+      <p class="提示" id="验msg"></p>
+    </div>
+    <div class="panel">
       <h2>新增走廊</h2>
       <div class="row">
         <label>编号<input id="编号" placeholder="CR-xxx" /></label>
@@ -39,6 +48,17 @@ async function main() {
       <table><thead><tr><th>编号</th><th>名称</th><th>链路</th><th>资产</th><th>超时</th><th>状态</th><th>备注</th><th>操作</th></tr></thead>
       <tbody id="tb"></tbody></table>
     </div>`;
+  document.getElementById("verify").onclick = async () => {
+    const m = document.getElementById("验msg");
+    try {
+      const r = await api("/api/corridors/verify", { method: "POST", body: {
+        走廊编号: 验走廊.value.trim(), 资产符号: 验资产.value.trim(),
+      } });
+      m.textContent = r.本线
+        ? `本线一致：走廊 ${r.走廊编号} 持有 ${r.走廊资产}`
+        : `非本线：走廊资产 ${r.走廊资产} ≠ 提交 ${r.提交资产}，混线铸入将被拒`;
+    } catch (e) { m.textContent = e.message; }
+  };
   document.getElementById("add").onclick = async () => {
     const msg = document.getElementById("msg");
     try {
